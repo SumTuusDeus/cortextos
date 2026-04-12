@@ -20,6 +20,7 @@ import { resolveEnv } from '../utils/env.js';
 import { IPCClient } from '../daemon/ipc-server.js';
 import { TelegramAPI } from '../telegram/api.js';
 import { logOutboundMessage, cacheLastSent } from '../telegram/logging.js';
+import { sanitizeTelegramMarkdown } from '../telegram/sanitize.js';
 import type { Priority, TaskStatus, EventCategory, EventSeverity, ApprovalCategory, ApprovalStatus } from '../types/index.js';
 
 export const busCommand = new Command('bus')
@@ -749,16 +750,35 @@ busCommand
     }
 
     const api = new TelegramAPI(botToken);
+
+    // E1 experiment: context-aware Markdown sanitization before send
+    const sanitized = sanitizeTelegramMarkdown(message);
+    const msgToSend = sanitized.text;
+
+    // Debug log: if the sanitizer modified anything, emit a debug event
+    if (sanitized.charsEscaped > 0) {
+      const env2 = resolveEnv();
+      if (env2.agentName && env2.ctxRoot) {
+        try {
+          const paths2 = resolvePaths(env2.agentName, env2.instanceId, env2.org);
+          logEvent(paths2, env2.agentName, env2.org, 'action', 'telegram_sanitized', 'debug', {
+            chars_escaped: sanitized.charsEscaped,
+            patterns: sanitized.escapedPatterns,
+          });
+        } catch { /* best-effort debug logging, never block sends */ }
+      }
+    }
+
     try {
       let sentMessageId = 0;
       if (opts.image) {
-        const result = await api.sendPhoto(chatId, opts.image, message);
+        const result = await api.sendPhoto(chatId, opts.image, msgToSend);
         sentMessageId = result?.result?.message_id ?? 0;
       } else if (opts.file) {
-        const result = await api.sendDocument(chatId, opts.file, message);
+        const result = await api.sendDocument(chatId, opts.file, msgToSend);
         sentMessageId = result?.result?.message_id ?? 0;
       } else {
-        const result = await api.sendMessage(chatId, message);
+        const result = await api.sendMessage(chatId, msgToSend);
         sentMessageId = result?.result?.message_id ?? 0;
       }
 
@@ -771,6 +791,54 @@ busCommand
 
       console.log('Message sent');
     } catch (err: any) {
+      // E1 experiment: 400 retry with aggressive sanitization
+      const is400 = err.message?.includes('Bad Request');
+      if (is400) {
+        const env3 = resolveEnv();
+        try {
+          // Log the parse error (counts against E1 hypothesis even if retry succeeds)
+          if (env3.agentName && env3.ctxRoot) {
+            const paths3 = resolvePaths(env3.agentName, env3.instanceId, env3.org);
+            logEvent(paths3, env3.agentName, env3.org, 'action', 'telegram_parse_error', 'warning', {
+              chat_id: chatId,
+              error: err.message,
+              retry: 'aggressive',
+            });
+          }
+
+          // Retry once with aggressive mode
+          const aggressive = sanitizeTelegramMarkdown(message, { aggressive: true });
+          let sentMessageId = 0;
+          if (opts.image) {
+            const result = await api.sendPhoto(chatId, opts.image, aggressive.text);
+            sentMessageId = result?.result?.message_id ?? 0;
+          } else if (opts.file) {
+            const result = await api.sendDocument(chatId, opts.file, aggressive.text);
+            sentMessageId = result?.result?.message_id ?? 0;
+          } else {
+            const result = await api.sendMessage(chatId, aggressive.text);
+            sentMessageId = result?.result?.message_id ?? 0;
+          }
+
+          if (env3.agentName && env3.ctxRoot) {
+            logOutboundMessage(env3.ctxRoot, env3.agentName, chatId, message, sentMessageId);
+            cacheLastSent(env3.ctxRoot, env3.agentName, chatId, message);
+            const paths3 = resolvePaths(env3.agentName, env3.instanceId, env3.org);
+            logEvent(paths3, env3.agentName, env3.org, 'action', 'telegram_parse_error_recovered', 'warning', {
+              chat_id: chatId,
+              retry_succeeded: true,
+            });
+          }
+
+          console.log('Message sent');
+          return;
+        } catch (retryErr: any) {
+          // Both attempts failed — fall through to original error handling
+          console.error(`Failed to send (retry also failed): ${retryErr.message || retryErr}`);
+          process.exit(1);
+        }
+      }
+
       console.error(`Failed to send: ${err.message || err}`);
       process.exit(1);
     }
