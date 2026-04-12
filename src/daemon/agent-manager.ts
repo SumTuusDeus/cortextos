@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, existsSync, mkdirSync, writeFileSync } from 'fs';
+import { readdirSync, readFileSync, existsSync, mkdirSync, writeFileSync, appendFileSync } from 'fs';
 import { join, relative } from 'path';
 import type { AgentConfig, AgentStatus, CtxEnv, BusPaths, WorkerStatus, TelegramMessage } from '../types/index.js';
 import { AgentProcess } from './agent-process.js';
@@ -301,6 +301,37 @@ export class AgentManager {
             log(`Ignoring message from unauthorized user (allowed_user gate)`);
             return;
           }
+        }
+
+        // System commands — intercepted at daemon level, never reach the agent.
+        // Works even when the agent is hung, context-exhausted, or unresponsive.
+        const trimmedText = (msg.text || '').trim().toLowerCase();
+        if (trimmedText === '/new') {
+          const agentStateDir = join(this.ctxRoot, 'state', name);
+          const agentLogDir = join(this.ctxRoot, 'logs', name);
+          const effectiveChat = msg.chat?.id ?? chatId ?? '';
+          log(`System command /new received — triggering hard restart for ${name}`);
+
+          // Send Telegram ack before restarting
+          if (telegramApi && effectiveChat) {
+            telegramApi.sendMessage(effectiveChat, 'Restarting fresh...').catch(() => {});
+          }
+
+          // Write markers (same as hardRestart in bus/system.ts)
+          mkdirSync(agentStateDir, { recursive: true });
+          writeFileSync(join(agentStateDir, '.force-fresh'), '/new from Telegram\n', 'utf-8');
+          writeFileSync(join(agentStateDir, '.restart-planned'), '/new from Telegram\n', 'utf-8');
+
+          // Append to restarts.log
+          mkdirSync(agentLogDir, { recursive: true });
+          const timestamp = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
+          appendFileSync(join(agentLogDir, 'restarts.log'), `[${timestamp}] HARD-RESTART: /new from Telegram\n`, 'utf-8');
+
+          // Trigger restart — stopAgent + startAgent; shouldContinue() will find .force-fresh
+          this.restartAgent(name).catch(err => {
+            log(`/new restart failed: ${err}`);
+          });
+          return;
         }
 
         const from = stripControlChars(msg.from?.first_name || msg.from?.username || 'Unknown');
