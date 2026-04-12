@@ -755,17 +755,17 @@ busCommand
     const sanitized = sanitizeTelegramMarkdown(message);
     const msgToSend = sanitized.text;
 
-    // Debug log: if the sanitizer modified anything, emit a debug event
+    // E1 experiment: log when sanitizer modifies a message
     if (sanitized.charsEscaped > 0) {
       const env2 = resolveEnv();
       if (env2.agentName && env2.ctxRoot) {
         try {
           const paths2 = resolvePaths(env2.agentName, env2.instanceId, env2.org);
-          logEvent(paths2, env2.agentName, env2.org, 'action', 'telegram_sanitized', 'debug', {
+          logEvent(paths2, env2.agentName, env2.org, 'action', 'telegram_sanitized', 'info', {
             chars_escaped: sanitized.charsEscaped,
             patterns: sanitized.escapedPatterns,
           });
-        } catch { /* best-effort debug logging, never block sends */ }
+        } catch { /* best-effort, never block sends */ }
       }
     }
 
