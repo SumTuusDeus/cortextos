@@ -97,6 +97,14 @@ describe('Bus System', () => {
       expect(report.staged).toContain('readme.md');
     });
 
+    it('S6: does not block files containing sk- substrings like queue-microtask-', () => {
+      writeFileSync(join(gitDir, 'package-lock.json'), '{"dependencies":{"queue-microtask":"^1.2.3"}}');
+
+      const report = autoCommit(gitDir, true);
+      expect(report.staged).toContain('package-lock.json');
+      expect(report.blocked.some(b => b.includes('package-lock.json'))).toBe(false);
+    });
+
     it('allows script files even with credential-like patterns', () => {
       writeFileSync(join(gitDir, 'deploy.sh'), '#!/bin/bash\ntoken=get_from_env');
       writeFileSync(join(gitDir, 'app.py'), 'password=input("Enter:")');
