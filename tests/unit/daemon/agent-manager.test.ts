@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'fs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync, readFileSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
 import { buildReplyContext } from '../../../src/daemon/agent-manager.js';
@@ -18,28 +18,43 @@ vi.mock('../../../src/daemon/agent-process.js', () => ({
     async stop() { /* no-op */ }
     getStatus() { return { name: this.name, status: 'stopped' }; }
     onExit() { /* no-op */ }
+    onStatusChanged() { /* no-op */ }
+    scheduleCronVerification() { /* no-op */ }
   },
 }));
 
 // Mock FastChecker so it doesn't try to spawn anything either.
 vi.mock('../../../src/daemon/fast-checker.js', () => ({
   FastChecker: class {
-    start() { /* no-op */ }
+    start() { return Promise.resolve(); }
     stop() { /* no-op */ }
     wake() { /* no-op */ }
+    queueTelegramMessage() { /* no-op */ }
+    isDuplicate() { return false; }
+    static formatTelegramTextMessage() { return ''; }
+    static readLastSent() { return null; }
   },
 }));
+
+// Capture Telegram API calls for /new test assertions
+const sendMessageSpy = vi.fn().mockResolvedValue({});
 
 // Mock Telegram so we don't try to make HTTP calls.
 vi.mock('../../../src/telegram/api.js', () => ({
   TelegramAPI: class {
+    sendMessage = sendMessageSpy;
     constructor() { /* no-op */ }
   },
 }));
 
+// Capture onMessage callbacks so tests can invoke them directly
+let capturedOnMessage: ((msg: any) => void) | undefined;
+
 vi.mock('../../../src/telegram/poller.js', () => ({
   TelegramPoller: class {
-    start() { /* no-op */ }
+    onMessage(cb: (msg: any) => void) { capturedOnMessage = cb; }
+    onCallback() { /* no-op */ }
+    start() { return Promise.resolve(); }
     stop() { /* no-op */ }
   },
 }));
@@ -346,5 +361,93 @@ describe('buildReplyContext - Telegram reply context (BUG fix: media replies los
     const msg = { message_id: 11, chat: { id: 1 }, text: 'Hello\x00world' };
     const result = buildReplyContext(msg);
     expect(result).not.toContain('\x00');
+  });
+});
+
+describe('AgentManager /new system command interception', () => {
+  let testDir: string;
+  let ctxRoot: string;
+  let frameworkRoot: string;
+
+  beforeEach(() => {
+    testDir = mkdtempSync(join(tmpdir(), 'cortextos-am-new-cmd-'));
+    ctxRoot = join(testDir, 'instance');
+    frameworkRoot = join(testDir, 'framework');
+    mkdirSync(join(ctxRoot, 'config'), { recursive: true });
+    const agentDir = join(frameworkRoot, 'orgs', 'acme', 'agents', 'alice');
+    mkdirSync(agentDir, { recursive: true });
+    // Write .env so startAgent enables Telegram
+    writeFileSync(join(agentDir, '.env'), 'BOT_TOKEN=123456:ABC\nCHAT_ID=99999\nALLOWED_USER=42\n');
+    // Write minimal config.json
+    writeFileSync(join(agentDir, 'config.json'), JSON.stringify({ enabled: true }));
+    capturedOnMessage = undefined;
+    sendMessageSpy.mockClear();
+  });
+
+  afterEach(() => {
+    rmSync(testDir, { recursive: true, force: true });
+  });
+
+  it('intercepts /new and writes .force-fresh marker', async () => {
+    const am = new AgentManager('test-instance', ctxRoot, frameworkRoot, 'acme');
+    // Spy on restartAgent to prevent actual restart
+    const restartSpy = vi.spyOn(am, 'restartAgent').mockResolvedValue();
+
+    await am.startAgent('alice', join(frameworkRoot, 'orgs', 'acme', 'agents', 'alice'));
+    expect(capturedOnMessage).toBeDefined();
+
+    // Simulate /new from authorized user
+    capturedOnMessage!({ text: '/new', from: { id: 42, first_name: 'Test' }, chat: { id: 99999 }, message_id: 1 });
+
+    // Wait for async operations
+    await new Promise(r => setTimeout(r, 50));
+
+    // Should write .force-fresh marker
+    const forceFreshPath = join(ctxRoot, 'state', 'alice', '.force-fresh');
+    expect(existsSync(forceFreshPath)).toBe(true);
+    expect(readFileSync(forceFreshPath, 'utf-8')).toContain('/new from Telegram');
+
+    // Should write .restart-planned marker
+    const restartPlannedPath = join(ctxRoot, 'state', 'alice', '.restart-planned');
+    expect(existsSync(restartPlannedPath)).toBe(true);
+
+    // Should append to restarts.log
+    const restartsLog = join(ctxRoot, 'logs', 'alice', 'restarts.log');
+    expect(existsSync(restartsLog)).toBe(true);
+    expect(readFileSync(restartsLog, 'utf-8')).toContain('HARD-RESTART: /new from Telegram');
+
+    // Should send Telegram ack
+    expect(sendMessageSpy).toHaveBeenCalledWith(99999, 'Restarting fresh...');
+
+    // Should trigger restartAgent
+    expect(restartSpy).toHaveBeenCalledWith('alice');
+  });
+
+  it('does not intercept messages that are not exactly /new', async () => {
+    const am = new AgentManager('test-instance', ctxRoot, frameworkRoot, 'acme');
+    const restartSpy = vi.spyOn(am, 'restartAgent').mockResolvedValue();
+
+    await am.startAgent('alice', join(frameworkRoot, 'orgs', 'acme', 'agents', 'alice'));
+
+    // "/new something" should NOT trigger /new
+    capturedOnMessage!({ text: '/new something', from: { id: 42, first_name: 'Test' }, chat: { id: 99999 }, message_id: 2 });
+    await new Promise(r => setTimeout(r, 50));
+
+    expect(restartSpy).not.toHaveBeenCalled();
+    expect(existsSync(join(ctxRoot, 'state', 'alice', '.force-fresh'))).toBe(false);
+  });
+
+  it('ignores /new from unauthorized users', async () => {
+    const am = new AgentManager('test-instance', ctxRoot, frameworkRoot, 'acme');
+    const restartSpy = vi.spyOn(am, 'restartAgent').mockResolvedValue();
+
+    await am.startAgent('alice', join(frameworkRoot, 'orgs', 'acme', 'agents', 'alice'));
+
+    // Message from user 999 (not 42) should be blocked by ALLOWED_USER gate
+    capturedOnMessage!({ text: '/new', from: { id: 999, first_name: 'Hacker' }, chat: { id: 99999 }, message_id: 3 });
+    await new Promise(r => setTimeout(r, 50));
+
+    expect(restartSpy).not.toHaveBeenCalled();
+    expect(existsSync(join(ctxRoot, 'state', 'alice', '.force-fresh'))).toBe(false);
   });
 });
