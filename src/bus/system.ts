@@ -43,7 +43,9 @@ const EXCLUDED_DIR_PREFIXES = [
   '.venv/',
 ];
 
-const CREDENTIAL_PATTERNS = /(?:token=|key=|password=|secret=|sk-|ghp_|xoxb-|AKIA)/;
+// S6: sk- anchored with word boundary and minimum length to avoid matching
+// substrings like "queue-microtask-" in package-lock.json.
+const CREDENTIAL_PATTERNS = /(?:token=|key=|password=|secret=|\bsk-[a-zA-Z0-9_-]{20,}|ghp_|xoxb-|AKIA)/;
 
 const SCRIPT_EXTENSIONS = new Set(['.sh', '.py', '.js']);
 
