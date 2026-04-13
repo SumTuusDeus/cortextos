@@ -1,7 +1,7 @@
-import { appendFileSync } from 'fs';
+import { appendFileSync, readFileSync, existsSync } from 'fs';
 import { join } from 'path';
 import type { EventCategory, EventSeverity, BusPaths } from '../types/index.js';
-import { ensureDir } from '../utils/atomic.js';
+import { atomicWriteSync, ensureDir } from '../utils/atomic.js';
 import { randomString } from '../utils/random.js';
 import { validateEventCategory, validateEventSeverity, isValidJson } from '../utils/validate.js';
 
@@ -54,4 +54,18 @@ export function logEvent(
   });
 
   appendFileSync(join(eventsDir, `${today}.jsonl`), eventLine + '\n', 'utf-8');
+
+  // S15 fix: refresh heartbeat timestamp on every logged event so
+  // read-all-heartbeats doesn't mark active agents as [STALE].
+  // Only touches last_heartbeat — preserves status text and all other fields.
+  try {
+    const hbPath = join(paths.stateDir, 'heartbeat.json');
+    if (existsSync(hbPath)) {
+      const hb = JSON.parse(readFileSync(hbPath, 'utf-8'));
+      hb.last_heartbeat = timestamp;
+      atomicWriteSync(hbPath, JSON.stringify(hb));
+    }
+  } catch {
+    // Best-effort — never let heartbeat refresh break event logging
+  }
 }
