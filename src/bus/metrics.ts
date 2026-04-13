@@ -7,6 +7,7 @@ import { existsSync, readFileSync, writeFileSync, appendFileSync, readdirSync, m
 import { join, basename, dirname } from 'path';
 import { execSync } from 'child_process';
 import { ensureDir } from '../utils/atomic.js';
+import { listAgents } from './agents.js';
 
 // --- Types ---
 
@@ -78,13 +79,23 @@ export function collectMetrics(ctxRoot: string, org?: string): MetricsReport {
   const timestamp = new Date().toISOString();
   const today = timestamp.split('T')[0];
 
+  // S5: merge enabled-agents.json with listAgents directory scan so new
+  // agents are discovered even before enabled-agents.json is updated.
+  const agentNameSet = new Set<string>();
   const enabledFile = join(ctxRoot, 'config', 'enabled-agents.json');
-  let agentNames: string[] = [];
   if (existsSync(enabledFile)) {
     try {
-      agentNames = Object.keys(JSON.parse(readFileSync(enabledFile, 'utf-8')));
+      for (const name of Object.keys(JSON.parse(readFileSync(enabledFile, 'utf-8')))) {
+        agentNameSet.add(name);
+      }
     } catch { /* empty */ }
   }
+  try {
+    for (const agent of listAgents(ctxRoot, org)) {
+      agentNameSet.add(agent.name);
+    }
+  } catch { /* listAgents may fail in test environments */ }
+  const agentNames = [...agentNameSet];
 
   const agents: Record<string, AgentMetrics> = {};
   let totalCompleted = 0;

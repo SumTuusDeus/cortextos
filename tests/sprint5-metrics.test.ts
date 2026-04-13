@@ -28,12 +28,20 @@ describe('Sprint 5: Observability & Metrics', () => {
   describe('collectMetrics', () => {
     it('returns empty report with no agents', () => {
       writeFileSync(join(ctxRoot, 'config', 'enabled-agents.json'), '{}', 'utf-8');
-      const report = collectMetrics(ctxRoot);
-      expect(report.timestamp).toBeTruthy();
-      expect(report.system.agents_total).toBe(0);
-      expect(report.system.agents_healthy).toBe(0);
-      expect(report.system.total_tasks_completed).toBe(0);
-      expect(report.system.approvals_pending).toBe(0);
+      // S5: collectMetrics now merges enabled-agents.json with listAgents.
+      // Isolate from real agents by pointing CTX_FRAMEWORK_ROOT to the test dir.
+      const origRoot = process.env.CTX_FRAMEWORK_ROOT;
+      process.env.CTX_FRAMEWORK_ROOT = testDir;
+      try {
+        const report = collectMetrics(ctxRoot);
+        expect(report.timestamp).toBeTruthy();
+        expect(report.system.agents_total).toBe(0);
+        expect(report.system.agents_healthy).toBe(0);
+        expect(report.system.total_tasks_completed).toBe(0);
+        expect(report.system.approvals_pending).toBe(0);
+      } finally {
+        process.env.CTX_FRAMEWORK_ROOT = origRoot;
+      }
     });
 
     it('counts tasks per agent by status', () => {
