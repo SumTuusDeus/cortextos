@@ -200,9 +200,11 @@ export class AgentManager {
 
     if (existsSync(agentEnvFile)) {
       const envContent = readFileSync(agentEnvFile, 'utf-8');
-      const botTokenMatch = envContent.match(/^BOT_TOKEN=(.+)$/m);
-      const chatIdMatch = envContent.match(/^CHAT_ID=(.+)$/m);
-      const allowedUserMatch = envContent.match(/^ALLOWED_USER=(.+)$/m);
+      // S16: accept both plain (BOT_TOKEN) and prefixed (CTX_TELEGRAM_BOT_TOKEN) forms.
+      // Plain vars take precedence when both exist.
+      const botTokenMatch = envContent.match(/^BOT_TOKEN=(.+)$/m) || envContent.match(/^CTX_TELEGRAM_BOT_TOKEN=(.+)$/m);
+      const chatIdMatch = envContent.match(/^CHAT_ID=(.+)$/m) || envContent.match(/^CTX_TELEGRAM_CHAT_ID=(.+)$/m);
+      const allowedUserMatch = envContent.match(/^ALLOWED_USER=(.+)$/m) || envContent.match(/^CTX_TELEGRAM_ALLOWED_USER=(.+)$/m);
       botToken = botTokenMatch?.[1]?.trim();
       chatId = chatIdMatch?.[1]?.trim();
       allowedUserId = allowedUserMatch?.[1]?.trim() || undefined;

@@ -451,3 +451,45 @@ describe('AgentManager /new system command interception', () => {
     expect(existsSync(join(ctxRoot, 'state', 'alice', '.force-fresh'))).toBe(false);
   });
 });
+
+describe('AgentManager S16: CTX_ prefixed env var fallback', () => {
+  let testDir: string;
+  let ctxRoot: string;
+  let frameworkRoot: string;
+
+  beforeEach(() => {
+    testDir = mkdtempSync(join(tmpdir(), 'cortextos-am-s16-'));
+    ctxRoot = join(testDir, 'instance');
+    frameworkRoot = join(testDir, 'framework');
+    mkdirSync(join(ctxRoot, 'config'), { recursive: true });
+    capturedOnMessage = undefined;
+    sendMessageSpy.mockClear();
+  });
+
+  afterEach(() => {
+    rmSync(testDir, { recursive: true, force: true });
+  });
+
+  it('accepts CTX_TELEGRAM_ prefixed vars when plain vars are missing', async () => {
+    const agentDir = join(frameworkRoot, 'orgs', 'acme', 'agents', 'bob');
+    mkdirSync(agentDir, { recursive: true });
+    // Only CTX_ prefixed vars — no plain BOT_TOKEN/CHAT_ID/ALLOWED_USER
+    writeFileSync(join(agentDir, '.env'), 'CTX_TELEGRAM_BOT_TOKEN=123456:ABC\nCTX_TELEGRAM_CHAT_ID=99999\nCTX_TELEGRAM_ALLOWED_USER=42\n');
+    writeFileSync(join(agentDir, 'config.json'), JSON.stringify({ enabled: true }));
+
+    const am = new AgentManager('test-instance', ctxRoot, frameworkRoot, 'acme');
+    const restartSpy = vi.spyOn(am, 'restartAgent').mockResolvedValue();
+
+    await am.startAgent('bob', agentDir);
+
+    // If Telegram was configured, capturedOnMessage should be set (poller registered)
+    expect(capturedOnMessage).toBeDefined();
+
+    // Verify /new works through the CTX_ prefixed connection
+    capturedOnMessage!({ text: '/new', from: { id: 42, first_name: 'Test' }, chat: { id: 99999 }, message_id: 1 });
+    await new Promise(r => setTimeout(r, 50));
+
+    expect(restartSpy).toHaveBeenCalledWith('bob');
+    expect(sendMessageSpy).toHaveBeenCalledWith(99999, 'Restarting fresh...');
+  });
+});
