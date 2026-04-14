@@ -138,6 +138,7 @@ export interface AgentConfig {
   max_session_seconds?: number;
   max_crashes_per_day?: number;
   model?: string;
+  effort?: 'low' | 'medium' | 'high' | 'max';
   working_directory?: string;
   enabled?: boolean;
   crons?: CronEntry[];
