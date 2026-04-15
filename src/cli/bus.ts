@@ -475,7 +475,7 @@ busCommand
   .option('--surface <path>', 'Surface file path')
   .option('--direction <dir>', 'Direction: higher or lower', 'higher')
   .option('--window <dur>', 'Measurement window', '24h')
-  .action((metric: string, hypothesis: string, opts: { surface?: string; direction?: string; window?: string }) => {
+  .action(async (metric: string, hypothesis: string, opts: { surface?: string; direction?: string; window?: string }) => {
     const env = resolveEnv();
     const agentDir = env.agentDir || process.cwd();
     const id = createExperiment(agentDir, env.agentName, metric, hypothesis, {
@@ -489,13 +489,14 @@ busCommand
     const config = loadExperimentConfig(agentDir);
     if (config.approval_required) {
       const paths = resolvePaths(env.agentName, env.instanceId, env.org);
-      const approvalId = createApproval(
+      const approvalId = await createApproval(
         paths,
         env.agentName,
         env.org,
         `Run experiment: ${metric} — ${hypothesis.slice(0, 80)}`,
         'other',
         `Experiment ID: ${id}\nMetric: ${metric}\nHypothesis: ${hypothesis}`,
+        env.frameworkRoot,
       );
       console.log(`approval_required: ${approvalId}`);
     }
@@ -850,7 +851,7 @@ busCommand
   .argument('<title>', 'What you are requesting approval for')
   .argument('<category>', 'Category: external-comms, financial, deployment, data-deletion, other')
   .argument('[context]', 'Additional context')
-  .action((title: string, category: string, context?: string) => {
+  .action(async (title: string, category: string, context?: string) => {
     const validCategories: ApprovalCategory[] = ['external-comms', 'financial', 'deployment', 'data-deletion', 'other'];
     if (!validCategories.includes(category as ApprovalCategory)) {
       console.error(`Invalid category '${category}'. Must be one of: ${validCategories.join(', ')}`);
@@ -858,7 +859,13 @@ busCommand
     }
     const env = resolveEnv();
     const paths = resolvePaths(env.agentName, env.instanceId, env.org);
-    const id = createApproval(paths, env.agentName, env.org, title, category as ApprovalCategory, context || '');
+    // await — createApproval fan-out posts to the activity channel, which
+    // must complete before the CLI process exits or the post silently
+    // never sends. env.frameworkRoot is passed so the activity-channel
+    // orgDir resolves to where activity-channel.env actually lives (the
+    // framework repo path, NOT the runtime state path — see
+    // src/bus/approval.ts:postApprovalToActivityChannel for the history).
+    const id = await createApproval(paths, env.agentName, env.org, title, category as ApprovalCategory, context || '', env.frameworkRoot);
     console.log(id);
   });
 
