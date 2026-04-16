@@ -20,6 +20,7 @@ vi.mock('../../../src/daemon/agent-process.js', () => ({
     onExit() { /* no-op */ }
     onStatusChanged() { /* no-op */ }
     scheduleCronVerification() { /* no-op */ }
+    scheduleGapDetection() { /* no-op */ }
   },
 }));
 
