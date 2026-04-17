@@ -12,6 +12,7 @@ import { logInboundMessage, cacheLastSent, logOutboundMessage } from '../telegra
 import { collectTelegramCommands, registerTelegramCommands } from '../bus/metrics.js';
 import { stripControlChars } from '../utils/validate.js';
 import { processMediaMessage } from '../telegram/media.js';
+import { buildStatusReport } from './status-report.js';
 
 type LogFn = (msg: string) => void;
 
@@ -339,6 +340,32 @@ export class AgentManager {
           this.restartAgent(name).catch(err => {
             log(`/new restart failed: ${err}`);
           });
+          return;
+        }
+
+        if (trimmedText === '/status') {
+          const effectiveChat = msg.chat?.id ?? chatId ?? '';
+          log(`System command /status received for ${name}`);
+          if (telegramApi && effectiveChat) {
+            try {
+              const procStatus = agentProcess.getStatus();
+              const report = buildStatusReport({
+                name,
+                agentDir,
+                model: procStatus.model,
+                effort: (config as AgentConfig & { effort?: string }).effort,
+                status: procStatus.status,
+                pid: procStatus.pid,
+                uptimeSeconds: procStatus.uptime,
+                ctxRoot: this.ctxRoot,
+                org: resolvedOrg,
+              });
+              telegramApi.sendMessage(effectiveChat, report).catch(() => {});
+            } catch (err) {
+              log(`/status build failed: ${err}`);
+              telegramApi.sendMessage(effectiveChat, `Status unavailable: ${err}`).catch(() => {});
+            }
+          }
           return;
         }
 
