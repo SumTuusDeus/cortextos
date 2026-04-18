@@ -198,6 +198,12 @@ describe('Sprint 5: Observability & Metrics', () => {
   });
 
   describe('collectTelegramCommands', () => {
+    // System commands are always prepended — filter them out in skill-collection
+    // assertions to keep tests focused on the scanner's behavior. The dedicated
+    // "SYSTEM_COMMANDS" describe block below covers the prepend behavior itself.
+    const skillsOnly = (cmds: { command: string; description: string }[]) =>
+      cmds.filter(c => c.command !== 'new' && c.command !== 'status');
+
     it('collects commands from skills directory', () => {
       const scanDir = join(testDir, 'agent');
       const skillDir = join(scanDir, 'skills', 'autoresearch');
@@ -210,7 +216,7 @@ describe('Sprint 5: Observability & Metrics', () => {
         'Content',
       ].join('\n'), 'utf-8');
 
-      const commands = collectTelegramCommands([scanDir]);
+      const commands = skillsOnly(collectTelegramCommands([scanDir]));
       expect(commands.length).toBe(1);
       expect(commands[0].command).toBe('autoresearch');
       expect(commands[0].description).toBe('Automated web research');
@@ -222,7 +228,7 @@ describe('Sprint 5: Observability & Metrics', () => {
       mkdirSync(skillDir, { recursive: true });
       writeFileSync(join(skillDir, 'SKILL.md'), '---\nname: cron-management\ndescription: Manage crons\n---\n', 'utf-8');
 
-      const commands = collectTelegramCommands([scanDir]);
+      const commands = skillsOnly(collectTelegramCommands([scanDir]));
       expect(commands[0].command).toBe('cron_management');
     });
 
@@ -232,7 +238,7 @@ describe('Sprint 5: Observability & Metrics', () => {
       mkdirSync(skillDir, { recursive: true });
       writeFileSync(join(skillDir, 'SKILL.md'), '---\nname: internal\ndescription: Internal only\nuser-invocable: false\n---\n', 'utf-8');
 
-      const commands = collectTelegramCommands([scanDir]);
+      const commands = skillsOnly(collectTelegramCommands([scanDir]));
       expect(commands.length).toBe(0);
     });
 
@@ -244,7 +250,7 @@ describe('Sprint 5: Observability & Metrics', () => {
       writeFileSync(join(dir1, 'skills', 'test-skill', 'SKILL.md'), '---\nname: test-skill\ndescription: First\n---\n', 'utf-8');
       writeFileSync(join(dir2, 'skills', 'test-skill', 'SKILL.md'), '---\nname: test-skill\ndescription: Second\n---\n', 'utf-8');
 
-      const commands = collectTelegramCommands([dir1, dir2]);
+      const commands = skillsOnly(collectTelegramCommands([dir1, dir2]));
       expect(commands.length).toBe(1);
       expect(commands[0].description).toBe('First'); // first wins
     });
@@ -255,14 +261,18 @@ describe('Sprint 5: Observability & Metrics', () => {
       mkdirSync(cmdDir, { recursive: true });
       writeFileSync(join(cmdDir, 'deploy.md'), '---\nname: deploy\ndescription: Deploy the app\n---\n', 'utf-8');
 
-      const commands = collectTelegramCommands([scanDir]);
+      const commands = skillsOnly(collectTelegramCommands([scanDir]));
       expect(commands.length).toBe(1);
       expect(commands[0].command).toBe('deploy');
     });
 
-    it('handles missing directories gracefully', () => {
+    it('handles missing directories gracefully — system commands still register', () => {
+      // No skills found, but daemon-intercepts should still appear so they
+      // populate Telegram autocomplete on a fresh agent with no skill files.
       const commands = collectTelegramCommands(['/nonexistent']);
-      expect(commands.length).toBe(0);
+      expect(skillsOnly(commands).length).toBe(0);
+      expect(commands.find(c => c.command === 'new')).toBeDefined();
+      expect(commands.find(c => c.command === 'status')).toBeDefined();
     });
 
     it('truncates description to 256 chars', () => {
@@ -272,8 +282,33 @@ describe('Sprint 5: Observability & Metrics', () => {
       const longDesc = 'A'.repeat(300);
       writeFileSync(join(skillDir, 'SKILL.md'), `---\nname: verbose\ndescription: ${longDesc}\n---\n`, 'utf-8');
 
-      const commands = collectTelegramCommands([scanDir]);
+      const commands = skillsOnly(collectTelegramCommands([scanDir]));
       expect(commands[0].description.length).toBe(256);
+    });
+
+    describe('SYSTEM_COMMANDS prepend behavior', () => {
+      it('prepends /new and /status to the registered list', () => {
+        const commands = collectTelegramCommands([]);
+        const names = commands.map(c => c.command);
+        expect(names).toContain('new');
+        expect(names).toContain('status');
+        // System commands come first so they appear at the top of Telegram's menu
+        expect(commands[0].command).toBe('new');
+        expect(commands[1].command).toBe('status');
+      });
+
+      it('does not duplicate when a skill happens to share a system command name', () => {
+        const scanDir = join(testDir, 'agent6');
+        const skillDir = join(scanDir, 'skills', 'status');
+        mkdirSync(skillDir, { recursive: true });
+        writeFileSync(join(skillDir, 'SKILL.md'), '---\nname: status\ndescription: Conflicting skill\n---\n', 'utf-8');
+
+        const commands = collectTelegramCommands([scanDir]);
+        const statusEntries = commands.filter(c => c.command === 'status');
+        expect(statusEntries.length).toBe(1);
+        // System description wins (it was added first, the deduper drops the skill copy)
+        expect(statusEntries[0].description).not.toBe('Conflicting skill');
+      });
     });
   });
 });

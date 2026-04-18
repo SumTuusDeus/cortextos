@@ -445,13 +445,35 @@ export function checkUpstream(
 // --- registerTelegramCommands ---
 
 /**
+ * Daemon-intercepted Telegram commands. Handled in agent-manager.ts before
+ * the message ever reaches Claude — so they work even when the agent is
+ * hung, context-exhausted, or unresponsive. Listed here so they appear in
+ * Telegram's autocomplete menu alongside skill-based commands.
+ *
+ * When adding a new daemon intercept in agent-manager.ts, add it here too.
+ */
+export const SYSTEM_COMMANDS: { command: string; description: string }[] = [
+  { command: 'new', description: 'Hard restart this agent (fresh session, clears history)' },
+  { command: 'status', description: 'Show agent status: model, context usage, uptime, tasks, inbox' },
+];
+
+/**
  * Scan directories for skills/commands, parse YAML frontmatter,
  * and build a list of Telegram bot commands to register.
  * The actual API call is separate (requires bot token).
+ *
+ * Daemon-intercepted commands (SYSTEM_COMMANDS) are prepended so they
+ * always show up in autocomplete regardless of which skills are installed.
  */
 export function collectTelegramCommands(scanDirs: string[]): { command: string; description: string }[] {
   const seen = new Set<string>();
   const commands: { command: string; description: string }[] = [];
+
+  for (const sys of SYSTEM_COMMANDS) {
+    if (seen.has(sys.command)) continue;
+    seen.add(sys.command);
+    commands.push({ command: sys.command, description: sys.description.slice(0, 256) });
+  }
 
   for (const dir of scanDirs) {
     if (!existsSync(dir)) continue;
