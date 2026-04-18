@@ -563,3 +563,68 @@ describe('AgentManager /status system command interception', () => {
     expect(sendMessageSpy).not.toHaveBeenCalled();
   });
 });
+
+describe('AgentManager /ping system command interception', () => {
+  let testDir: string;
+  let ctxRoot: string;
+  let frameworkRoot: string;
+  let agentDir: string;
+
+  beforeEach(() => {
+    testDir = mkdtempSync(join(tmpdir(), 'cortextos-am-ping-cmd-'));
+    ctxRoot = join(testDir, 'instance');
+    frameworkRoot = join(testDir, 'framework');
+    mkdirSync(join(ctxRoot, 'config'), { recursive: true });
+    agentDir = join(frameworkRoot, 'orgs', 'acme', 'agents', 'alice');
+    mkdirSync(agentDir, { recursive: true });
+    writeFileSync(join(agentDir, '.env'), 'BOT_TOKEN=123456:ABC\nCHAT_ID=99999\nALLOWED_USER=42\n');
+    writeFileSync(join(agentDir, 'config.json'), JSON.stringify({ enabled: true }));
+    capturedOnMessage = undefined;
+    sendMessageSpy.mockClear();
+  });
+
+  afterEach(() => {
+    rmSync(testDir, { recursive: true, force: true });
+  });
+
+  it('intercepts /ping and replies pong without restarting', async () => {
+    const am = new AgentManager('test-instance', ctxRoot, frameworkRoot, 'acme');
+    const restartSpy = vi.spyOn(am, 'restartAgent').mockResolvedValue();
+
+    await am.startAgent('alice', agentDir);
+    expect(capturedOnMessage).toBeDefined();
+
+    capturedOnMessage!({ text: '/ping', from: { id: 42, first_name: 'Test' }, chat: { id: 99999 }, message_id: 1 });
+    await new Promise(r => setTimeout(r, 50));
+
+    expect(restartSpy).not.toHaveBeenCalled();
+    expect(sendMessageSpy).toHaveBeenCalledTimes(1);
+    const [chatIdArg, textArg] = sendMessageSpy.mock.calls[0] as [number, string];
+    expect(chatIdArg).toBe(99999);
+    expect(textArg).toBe('pong');
+  });
+
+  it('ignores /ping from unauthorized users', async () => {
+    const am = new AgentManager('test-instance', ctxRoot, frameworkRoot, 'acme');
+    vi.spyOn(am, 'restartAgent').mockResolvedValue();
+
+    await am.startAgent('alice', agentDir);
+
+    capturedOnMessage!({ text: '/ping', from: { id: 999, first_name: 'Hacker' }, chat: { id: 99999 }, message_id: 2 });
+    await new Promise(r => setTimeout(r, 50));
+
+    expect(sendMessageSpy).not.toHaveBeenCalled();
+  });
+
+  it('does not intercept /ping with trailing args', async () => {
+    const am = new AgentManager('test-instance', ctxRoot, frameworkRoot, 'acme');
+    vi.spyOn(am, 'restartAgent').mockResolvedValue();
+
+    await am.startAgent('alice', agentDir);
+
+    capturedOnMessage!({ text: '/ping me', from: { id: 42, first_name: 'Test' }, chat: { id: 99999 }, message_id: 3 });
+    await new Promise(r => setTimeout(r, 50));
+
+    expect(sendMessageSpy).not.toHaveBeenCalled();
+  });
+});

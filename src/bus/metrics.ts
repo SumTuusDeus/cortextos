@@ -455,6 +455,7 @@ export function checkUpstream(
 export const SYSTEM_COMMANDS: { command: string; description: string }[] = [
   { command: 'new', description: 'Hard restart this agent (fresh session, clears history)' },
   { command: 'status', description: 'Show agent status: model, context usage, uptime, tasks, inbox' },
+  { command: 'ping', description: 'Health check — daemon replies "pong" (bypasses agent)' },
 ];
 
 /**

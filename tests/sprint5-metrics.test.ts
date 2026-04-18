@@ -203,7 +203,7 @@ describe('Sprint 5: Observability & Metrics', () => {
     // assertions to keep tests focused on the scanner's behavior. The dedicated
     // "SYSTEM_COMMANDS" describe block below covers the prepend behavior itself.
     const skillsOnly = (cmds: { command: string; description: string }[]) =>
-      cmds.filter(c => c.command !== 'new' && c.command !== 'status');
+      cmds.filter(c => c.command !== 'new' && c.command !== 'status' && c.command !== 'ping');
 
     it('collects commands from skills directory', () => {
       const scanDir = join(testDir, 'agent');
@@ -308,14 +308,16 @@ describe('Sprint 5: Observability & Metrics', () => {
     });
 
     describe('SYSTEM_COMMANDS prepend behavior', () => {
-      it('prepends /new and /status to the registered list', () => {
+      it('prepends /new, /status, /ping to the registered list', () => {
         const commands = collectTelegramCommands([]);
         const names = commands.map(c => c.command);
         expect(names).toContain('new');
         expect(names).toContain('status');
+        expect(names).toContain('ping');
         // System commands come first so they appear at the top of Telegram's menu
         expect(commands[0].command).toBe('new');
         expect(commands[1].command).toBe('status');
+        expect(commands[2].command).toBe('ping');
       });
 
       it('does not duplicate when a skill happens to share a system command name', () => {

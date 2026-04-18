@@ -369,6 +369,15 @@ export class AgentManager {
           return;
         }
 
+        if (trimmedText === '/ping') {
+          const effectiveChat = msg.chat?.id ?? chatId ?? '';
+          log(`System command /ping received for ${name}`);
+          if (telegramApi && effectiveChat) {
+            telegramApi.sendMessage(effectiveChat, 'pong').catch(() => {});
+          }
+          return;
+        }
+
         const from = stripControlChars(msg.from?.first_name || msg.from?.username || 'Unknown');
         const msgChatId = msg.chat?.id;
         const effectiveChatId = msgChatId ?? chatId ?? '';
