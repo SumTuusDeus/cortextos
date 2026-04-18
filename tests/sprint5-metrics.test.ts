@@ -7,6 +7,7 @@ import {
   parseUsageOutput,
   storeUsageData,
   collectTelegramCommands,
+  shortenForTelegram,
 } from '../src/bus/metrics.js';
 
 describe('Sprint 5: Observability & Metrics', () => {
@@ -275,7 +276,7 @@ describe('Sprint 5: Observability & Metrics', () => {
       expect(commands.find(c => c.command === 'status')).toBeDefined();
     });
 
-    it('truncates description to 256 chars', () => {
+    it('truncates skill descriptions for Telegram', () => {
       const scanDir = join(testDir, 'agent5');
       const skillDir = join(scanDir, 'skills', 'verbose');
       mkdirSync(skillDir, { recursive: true });
@@ -283,7 +284,27 @@ describe('Sprint 5: Observability & Metrics', () => {
       writeFileSync(join(skillDir, 'SKILL.md'), `---\nname: verbose\ndescription: ${longDesc}\n---\n`, 'utf-8');
 
       const commands = skillsOnly(collectTelegramCommands([scanDir]));
-      expect(commands[0].description.length).toBe(256);
+      // Telegram cap is 80 chars to keep aggregate payload under setMyCommands' undocumented limit.
+      expect(commands[0].description.length).toBeLessThanOrEqual(80);
+    });
+
+    it('keeps total payload well under Telegram setMyCommands aggregate limit (~4KB)', () => {
+      // Simulate a realistic deployment: 30 skills with the kind of long agent-instruction
+      // descriptions cortextOS skills routinely have. Without the cap, this would blow Telegram's
+      // payload cap and the entire registration would fail.
+      const scanDir = join(testDir, 'agent-payload');
+      for (let i = 0; i < 30; i++) {
+        const skillDir = join(scanDir, 'skills', `skill_${i}`);
+        mkdirSync(skillDir, { recursive: true });
+        writeFileSync(
+          join(skillDir, 'SKILL.md'),
+          `---\nname: skill_${i}\ndescription: ${'You are about to do something that needs a long instruction here. '.repeat(8)}\n---\n`,
+          'utf-8',
+        );
+      }
+      const commands = collectTelegramCommands([scanDir]);
+      const totalBytes = commands.reduce((s, c) => s + c.command.length + c.description.length, 0);
+      expect(totalBytes).toBeLessThan(4000);
     });
 
     describe('SYSTEM_COMMANDS prepend behavior', () => {
@@ -308,6 +329,42 @@ describe('Sprint 5: Observability & Metrics', () => {
         expect(statusEntries.length).toBe(1);
         // System description wins (it was added first, the deduper drops the skill copy)
         expect(statusEntries[0].description).not.toBe('Conflicting skill');
+      });
+    });
+
+    describe('shortenForTelegram', () => {
+      it('returns short input unchanged', () => {
+        expect(shortenForTelegram('Short label')).toBe('Short label');
+      });
+
+      it('collapses internal whitespace', () => {
+        expect(shortenForTelegram('hello   world\n\tagain')).toBe('hello world again');
+      });
+
+      it('truncates on a word boundary when over the cap', () => {
+        const long =
+          'You just completed a complex task that required eight or more distinct tool calls and you should now do something';
+        const out = shortenForTelegram(long);
+        expect(out.length).toBeLessThanOrEqual(80);
+        expect(long.startsWith(out)).toBe(true);
+        // The next char in the source must be whitespace — proves we cut on a word boundary
+        // rather than mid-word.
+        expect(long[out.length]).toBe(' ');
+      });
+
+      it('falls back to a hard cut if no late-enough word boundary exists', () => {
+        const noSpaces = 'A'.repeat(120);
+        expect(shortenForTelegram(noSpaces).length).toBe(80);
+      });
+
+      it('strips trailing punctuation introduced by the cut', () => {
+        const punct = 'word — word — word — word — word — word — word — word — word — word';
+        const out = shortenForTelegram(punct);
+        expect(out).not.toMatch(/[\s,;:.\u2014-]$/);
+      });
+
+      it('respects an explicit max', () => {
+        expect(shortenForTelegram('hello world this is longer', 10)).toBe('hello');
       });
     });
   });

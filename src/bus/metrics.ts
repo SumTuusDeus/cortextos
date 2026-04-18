@@ -458,12 +458,41 @@ export const SYSTEM_COMMANDS: { command: string; description: string }[] = [
 ];
 
 /**
+ * Telegram setMyCommands documents a 256-char per-description limit, but the
+ * total payload also has an undocumented cap (~4KB) — exceeding it returns
+ * "Bad Request: BOT_COMMANDS_TOO_MUCH" and the entire registration fails.
+ *
+ * Skill descriptions are agent-instructions ("You just completed a task...")
+ * and routinely max out at 256 chars, so even ~30 skills blow the cap. We
+ * trim aggressively for Telegram autocomplete: the menu shows the command
+ * name first, and the description is a one-line hint. 80 chars on a word
+ * boundary is enough to be useful and keeps the aggregate payload safe.
+ */
+const TELEGRAM_DESC_MAX = 80;
+
+export function shortenForTelegram(text: string, max: number = TELEGRAM_DESC_MAX): string {
+  const flat = text.replace(/\s+/g, ' ').trim();
+  if (flat.length <= max) return flat;
+  const slice = flat.slice(0, max);
+  // Prefer a word boundary, but only if it doesn't throw away more than half
+  // the budget — for very small max values we'd rather hard-cut than return
+  // almost nothing.
+  const lastSpace = slice.lastIndexOf(' ');
+  const minBoundary = Math.floor(max / 2);
+  if (lastSpace >= minBoundary) return slice.slice(0, lastSpace).replace(/[\s,;:.\u2014-]+$/, '');
+  return slice;
+}
+
+/**
  * Scan directories for skills/commands, parse YAML frontmatter,
  * and build a list of Telegram bot commands to register.
  * The actual API call is separate (requires bot token).
  *
  * Daemon-intercepted commands (SYSTEM_COMMANDS) are prepended so they
  * always show up in autocomplete regardless of which skills are installed.
+ *
+ * Descriptions are shortened to fit Telegram's payload cap — see
+ * `shortenForTelegram` for the rationale.
  */
 export function collectTelegramCommands(scanDirs: string[]): { command: string; description: string }[] {
   const seen = new Set<string>();
@@ -472,7 +501,7 @@ export function collectTelegramCommands(scanDirs: string[]): { command: string; 
   for (const sys of SYSTEM_COMMANDS) {
     if (seen.has(sys.command)) continue;
     seen.add(sys.command);
-    commands.push({ command: sys.command, description: sys.description.slice(0, 256) });
+    commands.push({ command: sys.command, description: shortenForTelegram(sys.description) });
   }
 
   for (const dir of scanDirs) {
@@ -491,7 +520,7 @@ export function collectTelegramCommands(scanDirs: string[]): { command: string; 
       if (!cmd || seen.has(cmd)) continue;
       seen.add(cmd);
 
-      const description = (parsed.description || `Skill: ${name}`).slice(0, 256);
+      const description = shortenForTelegram(parsed.description || `Skill: ${name}`);
       commands.push({ command: cmd, description });
     }
   }
