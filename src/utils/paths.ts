@@ -59,3 +59,25 @@ export function getIpcPath(instanceId: string = 'default'): string {
   }
   return join(homedir(), '.cortextos', instanceId, 'daemon.sock');
 }
+
+/**
+ * Resolve the instance ID to use for a CLI command.
+ *
+ * Precedence:
+ *   1. Explicit `--instance <id>` flag (optsInstance argument)
+ *   2. CTX_INSTANCE_ID environment variable
+ *   3. Literal fallback 'default'
+ *
+ * Replaces the per-callsite pattern where many CLI commands defaulted
+ * --instance to the literal string 'default' and silently ignored
+ * CTX_INSTANCE_ID — which caused `cortextos stop`, `start`, `notify-agent`
+ * etc. to connect to the wrong daemon socket on multi-instance installs
+ * where CTX_INSTANCE_ID names a non-default instance.
+ *
+ * Commands that must NOT consult the environment (e.g. `init` / `install`
+ * at first-run, where the env may not be set yet) should call this with
+ * their own explicit default rather than relying on env fallback.
+ */
+export function resolveInstanceId(optsInstance?: string): string {
+  return optsInstance || process.env.CTX_INSTANCE_ID || 'default';
+}

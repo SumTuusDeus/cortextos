@@ -615,15 +615,17 @@ busCommand
   .command('evaluate-experiment')
   .description('Evaluate a running experiment with a measured value')
   .argument('<id>', 'Experiment ID')
-  .argument('<value>', 'Measured value')
-  .option('--score <n>', 'Score 1-10')
-  .option('--justification <text>', 'Justification text')
-  .action((id: string, value: string, opts: { score?: string; justification?: string }) => {
+  .argument('<value>', 'Measured value (the positional <value> is authoritative; --score is descriptive metadata only)')
+  .option('--score <n>', 'Qualitative rating 1-10, recorded in `learning`. Does NOT override <value>.')
+  .option('--justification <text>', 'Justification text appended to `learning`')
+  .option('--force', 'Re-evaluate even if the experiment is already completed (correction path)')
+  .action((id: string, value: string, opts: { score?: string; justification?: string; force?: boolean }) => {
     const env = resolveEnv();
     const agentDir = env.agentDir || process.cwd();
     const experiment = evaluateExperiment(agentDir, id, parseFloat(value), {
       score: opts.score ? parseInt(opts.score, 10) : undefined,
       justification: opts.justification,
+      force: opts.force,
     });
     console.log(JSON.stringify(experiment, null, 2));
   });

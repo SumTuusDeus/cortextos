@@ -14,6 +14,7 @@ import { existsSync, writeFileSync, chmodSync } from 'fs';
 import { join } from 'path';
 import { homedir } from 'os';
 import { spawnSync } from 'child_process';
+import { resolveInstanceId } from '../utils/paths.js';
 
 function rl(): Interface {
   return createInterface({ input: process.stdin, output: process.stdout });
@@ -136,10 +137,10 @@ function findProjectRoot(): string {
 }
 
 export const setupCommand = new Command('setup')
-  .option('--instance <id>', 'Instance ID', 'default')
+  .option('--instance <id>', 'Instance ID (defaults to CTX_INSTANCE_ID env var, then "default")')
   .description('Interactive first-run setup wizard — install, create org, configure agents, start daemon')
-  .action(async (options: { instance: string }) => {
-    const instanceId = options.instance;
+  .action(async (options: { instance?: string }) => {
+    const instanceId = resolveInstanceId(options.instance);
     const projectRoot = findProjectRoot();
     const ctxRoot = join(homedir(), '.cortextos', instanceId);
 

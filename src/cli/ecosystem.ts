@@ -3,14 +3,16 @@ import { existsSync, readFileSync, readdirSync, writeFileSync } from 'fs';
 import { join, dirname } from 'path';
 import { homedir } from 'os';
 import { fileURLToPath } from 'url';
+import { resolveInstanceId } from '../utils/paths.js';
 
 export const ecosystemCommand = new Command('ecosystem')
-  .option('--instance <id>', 'Instance ID', 'default')
+  .option('--instance <id>', 'Instance ID (defaults to CTX_INSTANCE_ID env var, then "default")')
   .option('--org <name>', 'Organization name (auto-detected if not specified)')
   .option('--output <path>', 'Output file', 'ecosystem.config.js')
   .description('Generate PM2 ecosystem.config.js from agent configs')
-  .action(async (options: { instance: string; org?: string; output: string }) => {
-    const ctxRoot = join(homedir(), '.cortextos', options.instance);
+  .action(async (options: { instance?: string; org?: string; output: string }) => {
+    const instanceId = resolveInstanceId(instanceId);
+    const ctxRoot = join(homedir(), '.cortextos', instanceId);
     // BUG-035 (companion fix): same project-root discovery as enable-agent.ts
     // so `cortextos ecosystem` works from outside ~/cortextos.
     let projectRoot: string;
@@ -113,10 +115,10 @@ module.exports = {
     {
       name: 'cortextos-daemon',
       script: ${JSON.stringify(daemonScript)},
-      args: '--instance ' + (process.env.CTX_INSTANCE_ID || ${JSON.stringify(options.instance)}),
+      args: '--instance ' + (process.env.CTX_INSTANCE_ID || ${JSON.stringify(instanceId)}),
       cwd: ${JSON.stringify(projectRoot)},
       env: {
-        CTX_INSTANCE_ID: process.env.CTX_INSTANCE_ID || ${JSON.stringify(options.instance)},
+        CTX_INSTANCE_ID: process.env.CTX_INSTANCE_ID || ${JSON.stringify(instanceId)},
         CTX_ROOT: process.env.CTX_ROOT || ${JSON.stringify(ctxRoot)},
         CTX_FRAMEWORK_ROOT: ${JSON.stringify(projectRoot)},
         CTX_PROJECT_ROOT: ${JSON.stringify(projectRoot)},

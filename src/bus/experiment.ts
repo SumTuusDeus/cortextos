@@ -37,8 +37,22 @@ export interface ExperimentCreateOptions {
 
 export interface ExperimentEvaluateOptions {
   learning?: string;
+  /**
+   * Optional qualitative rating (1-10) recorded alongside the measurement.
+   * Appended to the `learning` field as descriptive metadata. Does NOT
+   * override `measuredValue` — see CLI surface audit 2026-04-20: the old
+   * override silently corrupted decisions when `measuredValue` was a
+   * legitimate 0. If you want a score to BE the measured value, pass it
+   * as the positional `<value>` argument.
+   */
   score?: number;
   justification?: string;
+  /**
+   * Re-run evaluation even if the experiment's status is 'completed'.
+   * Without this, a completed experiment is locked at the CLI layer and
+   * can only be corrected by direct JSON edit.
+   */
+  force?: boolean;
 }
 
 export interface ExperimentFilters {
@@ -219,8 +233,17 @@ export function evaluateExperiment(
 ): Experiment {
   const experiment = loadExperiment(agentDir, experimentId);
 
-  if (experiment.status !== 'running') {
-    throw new Error(`Experiment ${experimentId} is '${experiment.status}', expected 'running'`);
+  // Allow --force to re-evaluate a completed experiment (correction path).
+  // Without this, a wrong measurement or auto-decision locks the record
+  // and can only be fixed via direct JSON edit. See CLI surface audit
+  // 2026-04-20 anchor case 1 corollary.
+  if (experiment.status !== 'running' && !options?.force) {
+    const expDir = join(agentDir, 'experiments', 'history');
+    const expPath = join(expDir, `${experimentId}.json`);
+    throw new Error(
+      `Experiment ${experimentId} is '${experiment.status}', expected 'running'. ` +
+      `Pass --force to re-evaluate and overwrite, or edit ${expPath} directly.`,
+    );
   }
 
   // Compare measured vs baseline using direction
@@ -236,22 +259,15 @@ export function evaluateExperiment(
   experiment.result_value = measuredValue;
   experiment.decision = decision;
 
-  // For qualitative metrics: if score is provided, use it as the measured value
-  // (agent passes 0 as placeholder measuredValue and --score 7 as the actual value)
-  if (options?.score !== undefined) {
-    measuredValue = options.score;
-    // Re-evaluate decision with the correct measured value
-    if (experiment.direction === 'higher') {
-      decision = measuredValue > experiment.baseline_value ? 'keep' : 'discard';
-    } else {
-      decision = measuredValue < experiment.baseline_value ? 'keep' : 'discard';
-    }
-    experiment.result_value = measuredValue;
-    experiment.decision = decision;
-  }
-
-  // Build learning from options
+  // Build learning from options. If `--score` is provided it's recorded
+  // here as descriptive metadata — it does NOT override `measuredValue`.
+  // The old override assumed agents pass `<value>=0 --score=N` as a
+  // placeholder-plus-real-value pattern; that broke every experiment
+  // where 0 was a legitimate measurement (E1 sanitizer close-out).
+  // Agents wanting a score to BE the measured value should pass it
+  // positionally: `evaluate-experiment <id> <score>`.
   const learningParts: string[] = [];
+  if (options?.score !== undefined) learningParts.push(`score=${options.score}/10`);
   if (options?.learning) learningParts.push(options.learning);
   if (options?.justification) learningParts.push(options.justification);
   if (learningParts.length > 0) {

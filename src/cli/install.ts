@@ -4,6 +4,7 @@ import { join } from 'path';
 import { homedir, platform, arch } from 'os';
 import { execSync, spawnSync } from 'child_process';
 import { randomBytes } from 'crypto';
+import { resolveInstanceId } from '../utils/paths.js';
 
 const IS_WINDOWS = platform() === 'win32';
 const IS_MAC = platform() === 'darwin';
@@ -45,10 +46,10 @@ function tryInstallJq(): boolean {
 }
 
 export const installCommand = new Command('install')
-  .option('--instance <id>', 'Instance ID', 'default')
+  .option('--instance <id>', 'Instance ID (defaults to CTX_INSTANCE_ID env var, then "default")')
   .description('Install cortextOS — create state directories, check and install dependencies')
-  .action(async (options: { instance: string }) => {
-    const instanceId = options.instance;
+  .action(async (options: { instance?: string }) => {
+    const instanceId = resolveInstanceId(options.instance);
     const ctxRoot = join(homedir(), '.cortextos', instanceId);
 
     console.log('\ncortextOS Installation\n');

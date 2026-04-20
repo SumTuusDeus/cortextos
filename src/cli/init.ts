@@ -3,14 +3,15 @@ import { existsSync, mkdirSync, writeFileSync, copyFileSync, readFileSync, readd
 import { join } from 'path';
 import { homedir } from 'os';
 import { ensureDir } from '../utils/atomic.js';
+import { resolveInstanceId } from '../utils/paths.js';
 import type { OrgContext } from '../types/index.js';
 
 export const initCommand = new Command('init')
   .argument('<org-name>', 'Organization name')
-  .option('--instance <id>', 'Instance ID', 'default')
+  .option('--instance <id>', 'Instance ID (defaults to CTX_INSTANCE_ID env var, then "default")')
   .description('Create a new cortextOS organization')
-  .action(async (orgName: string, options: { instance: string }) => {
-    const instanceId = options.instance;
+  .action(async (orgName: string, options: { instance?: string }) => {
+    const instanceId = resolveInstanceId(options.instance);
     const ctxRoot = join(homedir(), '.cortextos', instanceId);
     const projectRoot = process.cwd();
 

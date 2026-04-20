@@ -3,14 +3,15 @@ import { existsSync, rmSync } from 'fs';
 import { join } from 'path';
 import { homedir } from 'os';
 import { spawnSync } from 'child_process';
+import { resolveInstanceId } from '../utils/paths.js';
 
 export const uninstallCommand = new Command('uninstall')
-  .option('--instance <id>', 'Instance ID', 'default')
+  .option('--instance <id>', 'Instance ID (defaults to CTX_INSTANCE_ID env var, then "default")')
   .option('--force', 'Skip confirmation')
   .option('--keep-state', 'Remove agent config but preserve state directory (logs, tasks, heartbeats)')
   .description('Remove cortextOS state directories and PM2 processes')
-  .action(async (options: { instance: string; force?: boolean; keepState?: boolean }) => {
-    const instanceId = options.instance;
+  .action(async (options: { instance?: string; force?: boolean; keepState?: boolean }) => {
+    const instanceId = resolveInstanceId(options.instance);
     const ctxRoot = join(homedir(), '.cortextos', instanceId);
 
     if (!existsSync(ctxRoot)) {
